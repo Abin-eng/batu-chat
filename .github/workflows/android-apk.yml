@@ -52,7 +52,7 @@ jobs:
       - name: Build Debug APK
         run: |
           chmod +x android/gradlew
-          ./gradlew -p android assembleDebug
+          ./android/gradlew -p android assembleDebug
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
