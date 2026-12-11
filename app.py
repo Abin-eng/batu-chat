@@ -172,13 +172,17 @@ def start_session(user_id: int, req: Request, res: Response):
     db("DELETE FROM auth_sessions WHERE expires<=?", time.time())
     db("INSERT INTO auth_sessions(token_hash,user_id,expires) VALUES(?,?,?)",
        hash_session(token), user_id, expires)
+    is_https = (
+        req.url.scheme == "https"
+        or req.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
     res.set_cookie(
         SESSION_COOKIE,
         token,
         max_age=SESSION_TTL,
         httponly=True,
-        secure=req.url.scheme == "https",
-        samesite="lax",
+        secure=is_https,
+        samesite="none" if is_https else "lax",
         path="/",
     )
 
