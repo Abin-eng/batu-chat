@@ -1,4 +1,4 @@
-﻿name: Build Batu Chat Android APK
+name: Build Batu Chat Android APK
 
 on:
   push:
