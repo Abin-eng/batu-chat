@@ -43,7 +43,15 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
-
+      - name: Pre-accept Android SDK Licenses
+        shell: bash
+        run: |
+          for dir in "/usr/local/lib/android/sdk" "$ANDROID_SDK_ROOT" "$ANDROID_HOME"; do
+            if [ -n "$dir" ] && [ -d "$dir" ]; then
+              mkdir -p "$dir/licenses"
+              yes "" | "$dir/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$dir" --licenses > /dev/null 2>&1 || true
+            fi
+          done
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
       - name: Accept Android SDK Licenses
