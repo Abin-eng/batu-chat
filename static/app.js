@@ -11,14 +11,30 @@ const STARTERS = ['Explain recursion with a Python example', 'Plan a 3-day study
 async function api(path, opts = {}) {
   const generation = authGeneration;
   const r = await fetch('/api' + path, {headers: {'Content-Type': 'application/json'}, ...opts});
+  const text = await r.text();
+  const contentType = r.headers.get('content-type') || '';
+  const isJson = contentType.toLowerCase().includes('application/json') ||
+    contentType.toLowerCase().includes('+json');
+  let data;
+  if (!isJson) {
+    throw new Error('Server returned an unexpected page instead of JSON. Check the login API route.');
+  }
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error('Server returned an unexpected page instead of JSON. Check the login API route.');
+  }
   if (!r.ok) {
-    const d = (await r.json().catch(() => ({}))).detail || {};
+    const d = data.detail || data;
     if (r.status === 401 && S.user && generation === authGeneration && !path.startsWith('/auth/')) showAuth('Your session expired. Please sign in again.');
-    const error = new Error(d.message || `Request failed (${r.status})`);
+    const error = new Error(
+      (typeof d === 'object' && d.message) || (typeof d === 'string' ? d : data.message) ||
+      `Request failed (${r.status})`
+    );
     error.status = r.status;
     throw error;
   }
-  return r.json();
+  return data;
 }
 
 function showAuth(message = '') {
