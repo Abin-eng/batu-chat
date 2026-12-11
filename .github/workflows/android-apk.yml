@@ -43,6 +43,7 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
       - name: Pre-accept Android SDK Licenses
         shell: bash
         run: |
@@ -52,10 +53,10 @@ jobs:
               yes "" | "$dir/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$dir" --licenses > /dev/null 2>&1 || true
             fi
           done
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
-      - name: Accept Android SDK Licenses
-        run: yes | sdkmanager --licenses > /dev/null || true
+
       - name: Build Debug APK
         run: |
           chmod +x android/gradlew
