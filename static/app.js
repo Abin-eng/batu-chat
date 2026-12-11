@@ -1,6 +1,10 @@
 const $ = s => document.querySelector(s);
 const DEF = {model: '', system: 'You are Batu, a friendly assistant. Be clear and concise.', temp: 0.7};
 const S = {cur: null, busy: false, ctrl: null, user: null, cfg: {...DEF}};
+const DEFAULT_BACKEND_URL = 'https://CHANGE-ME.onrender.com';
+const BACKEND_URL_KEY = 'batu:backend-url';
+let BACKEND_URL = localStorage.getItem(BACKEND_URL_KEY) || DEFAULT_BACKEND_URL;
+const apiUrl = path => `${BACKEND_URL.replace(/\/+$/, '')}/api${path}`;
 let cfgKey = null;
 let authMode = 'login';
 let authGeneration = 0;
@@ -10,7 +14,11 @@ const STARTERS = ['Explain recursion with a Python example', 'Plan a 3-day study
 
 async function api(path, opts = {}) {
   const generation = authGeneration;
-  const r = await fetch('/api' + path, {headers: {'Content-Type': 'application/json'}, ...opts});
+  const r = await fetch(apiUrl(path), {
+    headers: {'Content-Type': 'application/json'},
+    ...opts,
+    credentials: 'include'
+  });
   const text = await r.text();
   const contentType = r.headers.get('content-type') || '';
   const isJson = contentType.toLowerCase().includes('application/json') ||
@@ -227,8 +235,8 @@ async function send(text, retry = false) {
   const paint = () => { queued = false; bub.classList.remove('typing'); render(bub.querySelector('.msg-content'), full); scroll(); };
   S.ctrl = new AbortController();
   try {
-    const r = await fetch(`/api/chats/${S.cur}/stream`, {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, signal: S.ctrl.signal,
+    const r = await fetch(apiUrl(`/chats/${S.cur}/stream`), {
+      method: 'POST', credentials: 'include', headers: {'Content-Type': 'application/json'}, signal: S.ctrl.signal,
       body: JSON.stringify({
         content: text,
         model: S.cfg.model,
@@ -302,6 +310,12 @@ $('#clear').onclick = async () => {
   $('#title').textContent = 'New chat'; showEmpty(); loadChats();
 };
 $('#gear').onclick = () => { $('#sys').value = S.cfg.system; $('#temp').value = S.cfg.temp; $('#tval').textContent = S.cfg.temp; $('#dlg').showModal(); };
+$('#backend-url').value = BACKEND_URL;
+$('#backend-url').onchange = e => {
+  BACKEND_URL = e.target.value.trim().replace(/\/+$/, '') || DEFAULT_BACKEND_URL;
+  e.target.value = BACKEND_URL;
+  localStorage.setItem(BACKEND_URL_KEY, BACKEND_URL);
+};
 $('#sys').oninput = e => { S.cfg.system = e.target.value; saveCfg(); };
 $('#temp').oninput = e => { S.cfg.temp = +e.target.value; $('#tval').textContent = e.target.value; saveCfg(); };
 $('#reset').onclick = () => { Object.assign(S.cfg, DEF, {model: $('#model').value}); saveCfg(); $('#sys').value = DEF.system; $('#temp').value = DEF.temp; $('#tval').textContent = DEF.temp; };
