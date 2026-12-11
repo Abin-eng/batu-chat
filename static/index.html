@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batu Chat</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="icon" type="image/png" href="/static/bat-icon.png">
+<link rel="apple-touch-icon" href="/static/bat-icon.png">
+<link rel="manifest" href="/static/manifest.json">
+<meta name="theme-color" content="#287452">
+</head>
+<body>
+<div id="auth" class="auth-shell" hidden>
+  <section class="auth-card">
+    <div class="brand-mark" aria-hidden="true"><img src="/static/bat-icon.png" alt=""></div>
+    <p class="eyebrow">YOUR PRIVATE WORKSPACE</p>
+    <h1>Batu Chat</h1>
+    <p class="auth-copy">Sign in to keep your conversations private to your account.</p>
+    <form id="auth-form">
+      <label for="auth-email">Email address</label>
+      <input id="auth-email" type="email" autocomplete="email" maxlength="254" required>
+      <label for="auth-password">Password</label>
+      <input id="auth-password" type="password" autocomplete="current-password" minlength="8" maxlength="128" required>
+      <p id="auth-error" class="auth-error" role="alert" hidden></p>
+      <button id="auth-submit" class="primary" type="submit">Sign in</button>
+    </form>
+    <p class="auth-switch"><span id="auth-prompt">New to Batu Chat?</span> <button id="auth-toggle" type="button">Create an account</button></p>
+    <p class="privacy-note">Not end-to-end encrypted: the server and selected model provider process message text. Browser traffic is protected only when deployed over HTTPS; backend-to-provider protection depends on your configured URL. SQLite relies on operating-system file permissions, not database encryption. Safety filters are best effort, not a guarantee or legal certification.</p>
+  </section>
+</div>
+<div id="app" hidden>
+  <aside id="side">
+    <div class="side-brand"><div class="brand-mark" aria-hidden="true"><img src="/static/bat-icon.png" alt=""></div><span>Batu Chat</span></div>
+    <button id="new" class="primary">＋ <span>New chat</span></button>
+    <ul id="chats"></ul>
+    <div class="side-note">Your conversations are saved to your account.</div>
+  </aside>
+  <main>
+    <header>
+      <button id="toggle" class="ghost" title="Toggle sidebar" aria-label="Toggle sidebar">☰</button>
+      <h1 id="title">Batu Chat</h1>
+      <select id="model" aria-label="Model"></select>
+      <button id="clear" class="ghost" title="Clear this chat">Clear</button>
+      <button id="gear" class="ghost" title="Settings">Settings</button>
+      <div class="account">
+        <span class="account-dot" aria-hidden="true"></span>
+        <span id="user-email"></span>
+        <button id="switch-user" class="ghost" type="button">Switch user</button>
+      </div>
+    </header>
+    <div id="chat"><div id="msgs"></div></div>
+    <div id="err" hidden><span id="errtxt"></span><button id="retry">Retry</button></div>
+    <footer>
+      <textarea id="input" rows="1" placeholder="Message Batu… (Shift+Enter for a new line)"></textarea>
+      <div class="composer-actions">
+        <label class="search-toggle" title="Search the web only for this message">
+          <input id="web-search" type="checkbox">
+          <span>Search the web</span>
+        </label>
+        <button id="send" class="primary">Send</button>
+      </div>
+      <p class="privacy-note">Not end-to-end encrypted: the server and selected model provider process message text. Browser traffic is protected only when deployed over HTTPS; backend-to-provider protection depends on your configured URL. SQLite relies on operating-system file permissions, not database encryption. Safety filters are best effort, not a guarantee or legal certification.</p>
+    </footer>
+  </main>
+</div>
+<dialog id="dlg">
+  <form method="dialog">
+    <h2>Settings</h2>
+    <label>System prompt
+      <textarea id="sys" rows="4"></textarea></label>
+    <label>Temperature: <b id="tval"></b>
+      <input id="temp" type="range" min="0" max="1.5" step="0.1"></label>
+    <div class="row">
+      <button type="button" id="reset" class="ghost">Reset to defaults</button>
+      <button class="primary">Done</button>
+    </div>
+  </form>
+</dialog>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<script src="/static/app.js"></script>
+<script>
+  const isCapacitorNative = window.Capacitor && window.Capacitor.isNativePlatform();
+  if ('serviceWorker' in navigator && !isCapacitorNative) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(console.error);
+    });
+  }
+</script>
+</body>
+</html>

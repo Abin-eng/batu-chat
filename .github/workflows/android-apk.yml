@@ -1,0 +1,60 @@
+﻿name: Build Batu Chat Android APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Stage Batu Chat web assets into www/
+        run: |
+          rm -rf www
+          mkdir -p www/static
+          cp static/index.html www/index.html
+          cp static/app.js www/static/app.js
+          cp static/style.css www/static/style.css
+          cp static/manifest.json www/static/manifest.json
+          cp static/bat-icon.png www/static/bat-icon.png
+          cp static/desktop-chat.png www/static/desktop-chat.png 2>/dev/null || true
+          cp static/mobile-chat.png www/static/mobile-chat.png 2>/dev/null || true
+          cp sw.js www/sw.js 2>/dev/null || true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build Debug APK
+        run: |
+          chmod +x android/gradlew
+          ./gradlew -p android assembleDebug
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: batuchat-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

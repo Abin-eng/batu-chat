@@ -1,0 +1,14 @@
+
+
+
+www/
+node_modules/
+.env
+*.db
+__pycache__/
+*.py[cod]
+.venv/
+android/.gradle/
+android/app/build/
+android/local.properties
+.vscode/
