@@ -1,4 +1,4 @@
-"""Batu Chat backend: FastAPI + SQLite + streaming proxy to Groq or any OpenAI-compatible server."""
+"""Batu Chat backend: FastAPI + Postgres/SQLite + streaming proxy to Groq or any OpenAI-compatible server."""
 import asyncio, hashlib, hmac, json, os, re, secrets, sqlite3, time
 from collections import defaultdict, deque
 from contextlib import closing
@@ -25,14 +25,18 @@ from safety import (
 
 load_dotenv()
 
-# Provider configuration: defaults to Groq if GROQ_API_KEY is set, otherwise local Ollama.
+# Provider configuration: defaults to Groq unless LLM_PROVIDER is explicitly set to "ollama".
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
-PROVIDER = os.getenv("LLM_PROVIDER", "groq" if GROQ_API_KEY else "ollama").strip().lower()
+_raw_provider = os.getenv("LLM_PROVIDER", "").strip().lower()
+if _raw_provider in ("groq", "ollama"):
+    PROVIDER = _raw_provider
+else:
+    PROVIDER = "groq"
 
 if PROVIDER == "groq":
     _default_base = "https://api.groq.com/openai/v1"
     _default_key = GROQ_API_KEY
-    _default_model = "llama-3.3-70b-versatile"
+    _default_model = "openai/gpt-oss-120b"
 else:
     _default_base = "http://localhost:11434/v1"
     _default_key = "ollama"
@@ -47,6 +51,7 @@ DEFAULT_TEMPERATURE = float(os.getenv("DEFAULT_TEMPERATURE", "0.7"))
 MAX_MESSAGE_CHARS = int(os.getenv("MAX_MESSAGE_CHARS", "4000"))
 MAX_HISTORY_MESSAGES = int(os.getenv("MAX_HISTORY_MESSAGES", "20"))
 RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "15"))
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 DB_PATH = os.getenv("DB_PATH", "batu_chat.db")
 OLLAMA_ROOT = BASE.removesuffix("/v1")
 HERE = Path(__file__).parent
@@ -56,6 +61,11 @@ LEGACY_PBKDF2_ITERATIONS = 310_000
 PASSWORD_HASHER = PasswordHasher()
 EMAIL_RE = re.compile(r"^[^@\s]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
 _DUMMY_ARGON2_HASH = PASSWORD_HASHER.hash("not-a-real-password")
+_TABLES_WITH_ID = ("chats", "messages", "users")
+
+if DATABASE_URL:
+    import psycopg
+    from psycopg.rows import dict_row
 
 app = FastAPI(title="Batu Chat")
 
@@ -107,7 +117,40 @@ class OkOut(BaseModel):
     ok: bool
 
 
+def _pg_sql(sql: str) -> tuple[str, bool]:
+    converted = sql.replace("?", "%s")
+    stripped = converted.lstrip()
+    upper = stripped.upper()
+    returns_id = False
+    if upper.startswith("INSERT INTO ") and "RETURNING " not in upper:
+        after_prefix = stripped[len("INSERT INTO "):].lstrip()
+        table_name = re.split(r"[\s(]", after_prefix, maxsplit=1)[0].strip('"').lower()
+        if table_name in _TABLES_WITH_ID:
+            converted = f"{converted.rstrip()} RETURNING id"
+            returns_id = True
+    return converted, returns_id
+
+
 def db(sql, *args):
+    if DATABASE_URL:
+        pg_query, returns_id = _pg_sql(sql)
+        try:
+            with psycopg.connect(DATABASE_URL, row_factory=dict_row) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(pg_query, args)
+                    if returns_id:
+                        row = cur.fetchone()
+                        conn.commit()
+                        return row["id"] if row else None
+                    if cur.description is not None:
+                        rows = [dict(r) for r in cur.fetchall()]
+                        conn.commit()
+                        return rows
+                    conn.commit()
+                    return None
+        except psycopg.IntegrityError as exc:
+            raise sqlite3.IntegrityError(str(exc)) from exc
+
     with closing(sqlite3.connect(DB_PATH)) as c:
         c.row_factory = sqlite3.Row
         cur = c.execute(sql, args)
@@ -115,32 +158,73 @@ def db(sql, *args):
         return [dict(r) for r in cur.fetchall()] if cur.description else cur.lastrowid
 
 
-db("""CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY, visitor_id TEXT, title TEXT, updated REAL)""")
-db("""CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, chat_id INTEGER, role TEXT,
-      content TEXT, created REAL)""")
-db("""CREATE TABLE IF NOT EXISTS users(
-      id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_salt TEXT NOT NULL,
-      password_hash TEXT NOT NULL, created REAL NOT NULL)""")
-db("""CREATE TABLE IF NOT EXISTS auth_sessions(
-      token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      expires REAL NOT NULL)""")
+def init_db():
+    if DATABASE_URL:
+        db("""CREATE TABLE IF NOT EXISTS chats(
+              id SERIAL PRIMARY KEY, visitor_id TEXT, title TEXT, updated DOUBLE PRECISION)""")
+        db("""CREATE TABLE IF NOT EXISTS messages(
+              id SERIAL PRIMARY KEY, chat_id INTEGER, role TEXT, content TEXT, created DOUBLE PRECISION)""")
+        db("""CREATE TABLE IF NOT EXISTS users(
+              id SERIAL PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_salt TEXT NOT NULL,
+              password_hash TEXT NOT NULL, created DOUBLE PRECISION NOT NULL)""")
+        db("""CREATE TABLE IF NOT EXISTS auth_sessions(
+              token_hash TEXT PRIMARY KEY,
+              user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+              expires DOUBLE PRECISION NOT NULL)""")
 
-# Migrate existing SQLite tables without assigning unowned chats to an account.
-cols = {r["name"] for r in db("PRAGMA table_info(chats)")}
-if "visitor_id" not in cols:
-    db("ALTER TABLE chats ADD COLUMN visitor_id TEXT")
-    db("UPDATE chats SET visitor_id='legacy' WHERE visitor_id IS NULL")
-if "user_id" not in cols:
-    db("ALTER TABLE chats ADD COLUMN user_id INTEGER REFERENCES users(id)")
-message_cols = {r["name"] for r in db("PRAGMA table_info(messages)")}
-if "user_id" not in message_cols:
-    db("ALTER TABLE messages ADD COLUMN user_id INTEGER REFERENCES users(id)")
-db("""UPDATE messages SET user_id=(
-      SELECT user_id FROM chats WHERE chats.id=messages.chat_id)
-      WHERE user_id IS NULL AND EXISTS(
-      SELECT 1 FROM chats WHERE chats.id=messages.chat_id AND chats.user_id IS NOT NULL)""")
-db("CREATE INDEX IF NOT EXISTS idx_chats_user_updated ON chats(user_id,updated)")
-db("CREATE INDEX IF NOT EXISTS idx_messages_user_chat ON messages(user_id,chat_id,id)")
+        cols = {
+            r["column_name"]
+            for r in db(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'chats'"
+            )
+        }
+        if "visitor_id" not in cols:
+            db("ALTER TABLE chats ADD COLUMN visitor_id TEXT")
+            db("UPDATE chats SET visitor_id='legacy' WHERE visitor_id IS NULL")
+        if "user_id" not in cols:
+            db("ALTER TABLE chats ADD COLUMN user_id INTEGER REFERENCES users(id)")
+
+        msg_cols = {
+            r["column_name"]
+            for r in db(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = 'messages'"
+            )
+        }
+        if "user_id" not in msg_cols:
+            db("ALTER TABLE messages ADD COLUMN user_id INTEGER REFERENCES users(id)")
+    else:
+        db("""CREATE TABLE IF NOT EXISTS chats(id INTEGER PRIMARY KEY, visitor_id TEXT, title TEXT, updated REAL)""")
+        db("""CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, chat_id INTEGER, role TEXT,
+              content TEXT, created REAL)""")
+        db("""CREATE TABLE IF NOT EXISTS users(
+              id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_salt TEXT NOT NULL,
+              password_hash TEXT NOT NULL, created REAL NOT NULL)""")
+        db("""CREATE TABLE IF NOT EXISTS auth_sessions(
+              token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+              expires REAL NOT NULL)""")
+
+        cols = {r["name"] for r in db("PRAGMA table_info(chats)")}
+        if "visitor_id" not in cols:
+            db("ALTER TABLE chats ADD COLUMN visitor_id TEXT")
+            db("UPDATE chats SET visitor_id='legacy' WHERE visitor_id IS NULL")
+        if "user_id" not in cols:
+            db("ALTER TABLE chats ADD COLUMN user_id INTEGER REFERENCES users(id)")
+
+        msg_cols = {r["name"] for r in db("PRAGMA table_info(messages)")}
+        if "user_id" not in msg_cols:
+            db("ALTER TABLE messages ADD COLUMN user_id INTEGER REFERENCES users(id)")
+
+    db("""UPDATE messages SET user_id=(
+          SELECT user_id FROM chats WHERE chats.id=messages.chat_id)
+          WHERE user_id IS NULL AND EXISTS(
+          SELECT 1 FROM chats WHERE chats.id=messages.chat_id AND chats.user_id IS NOT NULL)""")
+    db("CREATE INDEX IF NOT EXISTS idx_chats_user_updated ON chats(user_id,updated)")
+    db("CREATE INDEX IF NOT EXISTS idx_messages_user_chat ON messages(user_id,chat_id,id)")
+
+
+init_db()
 
 
 def fail(code, message, status=400):
@@ -360,7 +444,7 @@ async def models():
         if not KEY:
             return {
                 "models": [],
-                "error": "API key is missing. Set GROQ_API_KEY (or LLM_API_KEY) in your environment variables.",
+                "error": "Groq API key is missing. Set GROQ_API_KEY in Render Environment and redeploy.",
             }
         if MODELS:
             default_model = DEFAULT_MODEL if DEFAULT_MODEL in MODELS else MODELS[0]
