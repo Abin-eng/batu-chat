@@ -10,6 +10,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -43,6 +44,24 @@ EMAIL_RE = re.compile(r"^[^@\s]{1,64}@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z
 _DUMMY_ARGON2_HASH = PASSWORD_HASHER.hash("not-a-real-password")
 
 app = FastAPI(title="Batu Chat")
+
+cors_origins = [
+    o.strip()
+    for o in os.getenv(
+        "CORS_ORIGINS",
+        "capacitor://localhost,http://localhost,http://127.0.0.1",
+    ).split(",")
+    if o.strip()
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 _hits: dict[str, deque[float]] = defaultdict(deque)
 _VID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
@@ -297,7 +316,17 @@ def logout(req: Request, res: Response):
     token = req.cookies.get(SESSION_COOKIE)
     if token:
         db("DELETE FROM auth_sessions WHERE token_hash=?", hash_session(token))
-    res.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="lax")
+    is_https = (
+        req.url.scheme == "https"
+        or req.headers.get("x-forwarded-proto", "").lower() == "https"
+    )
+    res.delete_cookie(
+        SESSION_COOKIE,
+        path="/",
+        httponly=True,
+        secure=is_https,
+        samesite="none" if is_https else "lax",
+    )
     return {"ok": True}
 
 
