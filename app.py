@@ -53,6 +53,7 @@ MAX_HISTORY_MESSAGES = int(os.getenv("MAX_HISTORY_MESSAGES", "20"))
 RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "15"))
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 DB_PATH = os.getenv("DB_PATH", "batu_chat.db")
+LOG_BLOCKED_OUTPUT = os.getenv("LOG_BLOCKED_OUTPUT", "true").strip().lower() in ("1", "true", "yes", "on")
 OLLAMA_ROOT = BASE.removesuffix("/v1")
 HERE = Path(__file__).parent
 SESSION_COOKIE = "batu_session"
@@ -759,6 +760,11 @@ async def stream(cid: int, b: StreamIn, req: Request, res: Response):
             assistant_content = "".join(parts)
             blocked_output = moderation_reason(assistant_content) if assistant_content else None
             if blocked_output:
+                if LOG_BLOCKED_OUTPUT:
+                    print(
+                        f"[safety] blocked_output={blocked_output!r} "
+                        f"model={model_name!r} preview={assistant_content[:300]!r}"
+                    )
                 assistant_content = output_refusal(blocked_output)
                 parts = [assistant_content]
                 completion_sources = []
