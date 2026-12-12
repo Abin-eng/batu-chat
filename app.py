@@ -1,4 +1,4 @@
-"""Batu Chat backend: FastAPI + SQLite + streaming proxy to any OpenAI-compatible server."""
+"""Batu Chat backend: FastAPI + SQLite + streaming proxy to Groq or any OpenAI-compatible server."""
 import asyncio, hashlib, hmac, json, os, re, secrets, sqlite3, time
 from collections import defaultdict, deque
 from contextlib import closing
@@ -24,14 +24,28 @@ from safety import (
 )
 
 load_dotenv()
-PROVIDER = os.getenv("LLM_PROVIDER", "ollama")
-BASE = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1").rstrip("/")
-KEY = os.getenv("LLM_API_KEY", "ollama")
+
+# Provider configuration: defaults to Groq if GROQ_API_KEY is set, otherwise local Ollama.
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+PROVIDER = os.getenv("LLM_PROVIDER", "groq" if GROQ_API_KEY else "ollama").strip().lower()
+
+if PROVIDER == "groq":
+    _default_base = "https://api.groq.com/openai/v1"
+    _default_key = GROQ_API_KEY
+    _default_model = "llama-3.3-70b-versatile"
+else:
+    _default_base = "http://localhost:11434/v1"
+    _default_key = "ollama"
+    _default_model = "qwen3:8b"
+
+BASE = os.getenv("LLM_BASE_URL", _default_base).rstrip("/")
+KEY = os.getenv("LLM_API_KEY", _default_key).strip()
 MODELS = [m.strip() for m in os.getenv("MODELS", "").split(",") if m.strip()]
-DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "qwen3:8b")
+DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", _default_model).strip()
 DEFAULT_SYSTEM_PROMPT = os.getenv("DEFAULT_SYSTEM_PROMPT", "")
 DEFAULT_TEMPERATURE = float(os.getenv("DEFAULT_TEMPERATURE", "0.7"))
 MAX_MESSAGE_CHARS = int(os.getenv("MAX_MESSAGE_CHARS", "4000"))
+MAX_HISTORY_MESSAGES = int(os.getenv("MAX_HISTORY_MESSAGES", "20"))
 RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "15"))
 DB_PATH = os.getenv("DB_PATH", "batu_chat.db")
 OLLAMA_ROOT = BASE.removesuffix("/v1")
@@ -53,6 +67,9 @@ cors_origins = [
     ).split(",")
     if o.strip()
 ]
+render_external_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+if render_external_url and render_external_url not in cors_origins:
+    cors_origins.append(render_external_url)
 
 app.add_middleware(
     CORSMiddleware,
@@ -250,6 +267,12 @@ def require_chat(cid: int, user_id: int):
         fail("no_chat", "Chat not found.", 404)
 
 
+# ---------- health check ----------
+@app.get("/api/health", response_model=OkOut)
+def health():
+    return {"ok": True}
+
+
 # ---------- authentication ----------
 class AuthIn(BaseModel):
     email: str
@@ -334,7 +357,30 @@ def logout(req: Request, res: Response):
 @app.get("/api/models", response_model=ModelsOut, response_model_exclude_none=True)
 async def models():
     if PROVIDER != "ollama":
-        return {"models": MODELS or [DEFAULT_MODEL], "default": (MODELS or [DEFAULT_MODEL])[0]}
+        if not KEY:
+            return {
+                "models": [],
+                "error": "API key is missing. Set GROQ_API_KEY (or LLM_API_KEY) in your environment variables.",
+            }
+        if MODELS:
+            default_model = DEFAULT_MODEL if DEFAULT_MODEL in MODELS else MODELS[0]
+            return {"models": MODELS, "default": default_model}
+        try:
+            async with httpx.AsyncClient(timeout=6) as c:
+                r = await c.get(f"{BASE}/models", headers={"Authorization": f"Bearer {KEY}"})
+                if r.status_code == 200:
+                    data = r.json().get("data", [])
+                    names = sorted(
+                        m["id"] for m in data
+                        if isinstance(m, dict) and m.get("id") and "whisper" not in m["id"].lower()
+                    )
+                    if names:
+                        default_model = DEFAULT_MODEL if DEFAULT_MODEL in names else names[0]
+                        return {"models": names, "default": default_model}
+        except Exception:
+            pass
+        return {"models": [DEFAULT_MODEL], "default": DEFAULT_MODEL}
+
     try:
         async with httpx.AsyncClient(timeout=4) as c:
             names = [m["name"] for m in (await c.get(f"{OLLAMA_ROOT}/api/tags")).json()["models"]]
@@ -473,12 +519,15 @@ def search_web(query: str, max_results: int = 5) -> list[WebSource]:
 
 def friendly(status, body, model):
     if status == 404:
-        hint = f" Run: ollama pull {model}" if PROVIDER == "ollama" else ""
+        hint = f" Run: ollama pull {model}" if PROVIDER == "ollama" else " Check the active model ID in the Groq Console."
         return {"code": "no_model", "message": f"Model '{model}' was not found.{hint}"}
     if status == 429:
         return {"code": "rate_limit", "message": "Free-tier rate limit hit. Wait a minute, then retry or switch model."}
     if status in (401, 403):
-        return {"code": "auth", "message": "The API key was rejected. Check LLM_API_KEY in your .env file."}
+        return {
+            "code": "auth",
+            "message": "The API key was rejected. Check GROQ_API_KEY or LLM_API_KEY in your environment variables.",
+        }
     return {"code": "http", "message": f"The model server returned {status}: {body[:200]}"}
 
 
@@ -492,7 +541,7 @@ def friendly(status, body, model):
                 "text/event-stream": {
                     "schema": {
                         "type": "string",
-                        "example": 'data: {"t":"Hello"}\\n\\ndata: {"done":true,"sources":[]}\\n\\n',
+                        "example": 'data: {"t":"Hello"}\n\ndata: {"done":true,"sources":[]}\n\n',
                     }
                 }
             },
@@ -503,6 +552,9 @@ async def stream(cid: int, b: StreamIn, req: Request, res: Response):
     user = current_user(req)
     check_rate_limit(req, str(user["id"]))
     require_chat(cid, user["id"])
+
+    if PROVIDER != "ollama" and not KEY:
+        fail("auth", "API key is not configured. Set GROQ_API_KEY or LLM_API_KEY in your environment.", 500)
 
     if len(b.content) > MAX_MESSAGE_CHARS:
         fail("too_long", f"Message exceeds {MAX_MESSAGE_CHARS} characters.")
@@ -521,7 +573,8 @@ async def stream(cid: int, b: StreamIn, req: Request, res: Response):
 
     search_query = b.content.strip()
     if b.retry and not search_query:
-        last_user_message = db(
+        last_user_message = await asyncio.to_thread(
+            db,
             "SELECT content FROM messages WHERE chat_id=? AND user_id=? AND role='user' ORDER BY id DESC LIMIT 1",
             cid,
             user["id"],
@@ -539,7 +592,8 @@ async def stream(cid: int, b: StreamIn, req: Request, res: Response):
         ]
 
     if not b.retry:
-        db(
+        await asyncio.to_thread(
+            db,
             "INSERT INTO messages(chat_id,user_id,role,content,created) VALUES(?,?,?,?,?)",
             cid,
             user["id"],
@@ -547,20 +601,25 @@ async def stream(cid: int, b: StreamIn, req: Request, res: Response):
             b.content,
             time.time(),
         )
-        db(
+        await asyncio.to_thread(
+            db,
             "UPDATE chats SET title=? WHERE id=? AND user_id=? AND title='New chat'",
             b.content.strip()[:40],
             cid,
             user["id"],
         )
-    db("UPDATE chats SET updated=? WHERE id=? AND user_id=?", time.time(), cid, user["id"])
-    history = sanitize_history(
-        db(
-            "SELECT role,content FROM messages WHERE chat_id=? AND user_id=? ORDER BY id",
-            cid,
-            user["id"],
-        )
+    await asyncio.to_thread(db, "UPDATE chats SET updated=? WHERE id=? AND user_id=?", time.time(), cid, user["id"])
+
+    raw_history = await asyncio.to_thread(
+        db,
+        "SELECT role,content FROM messages WHERE chat_id=? AND user_id=? ORDER BY id",
+        cid,
+        user["id"],
     )
+    history = sanitize_history(raw_history)
+    if MAX_HISTORY_MESSAGES > 0 and len(history) > MAX_HISTORY_MESSAGES:
+        history = history[-MAX_HISTORY_MESSAGES:]
+
     sys_prompt = (b.system or DEFAULT_SYSTEM_PROMPT).strip()
     if sources:
         search_context = (
@@ -575,17 +634,28 @@ async def stream(cid: int, b: StreamIn, req: Request, res: Response):
     sys_prompt = f"{sys_prompt}\n\n{ALL_AGES_SYSTEM_PROMPT}" if sys_prompt else ALL_AGES_SYSTEM_PROMPT
     if sys_prompt:
         history.insert(0, {"role": "system", "content": sys_prompt})
-    payload = {"model": b.model, "messages": history, "stream": True, "temperature": b.temperature}
+
+    model_name = b.model.strip() or DEFAULT_MODEL
+    payload = {
+        "model": model_name,
+        "messages": history,
+        "stream": True,
+        "temperature": b.temperature,
+    }
 
     async def gen():
         parts = []
         completion_sources = sources
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(300, connect=5)) as c:
-                async with c.stream("POST", f"{BASE}/chat/completions", json=payload,
-                                    headers={"Authorization": f"Bearer {KEY}"}) as r:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(300, connect=10)) as c:
+                async with c.stream(
+                    "POST",
+                    f"{BASE}/chat/completions",
+                    json=payload,
+                    headers={"Authorization": f"Bearer {KEY}"},
+                ) as r:
                     if r.status_code >= 400:
-                        yield sse({"error": friendly(r.status_code, (await r.aread()).decode(), b.model)})
+                        yield sse({"error": friendly(r.status_code, (await r.aread()).decode(), model_name)})
                         return
                     async for line in r.aiter_lines():
                         if not line.startswith("data:"):
@@ -611,7 +681,8 @@ async def stream(cid: int, b: StreamIn, req: Request, res: Response):
             for part in parts:
                 yield sse({"t": part})
             if parts:
-                db(
+                await asyncio.to_thread(
+                    db,
                     "INSERT INTO messages(chat_id,user_id,role,content,created) VALUES(?,?,?,?,?)",
                     cid,
                     user["id"],
@@ -647,10 +718,12 @@ def index():
 def service_worker():
     return FileResponse(HERE / "sw.js", media_type="application/javascript")
 
+
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    port = int(os.getenv("PORT", "8000"))
+    uvicorn.run(app, host="0.0.0.0", port=port)
