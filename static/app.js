@@ -1,7 +1,7 @@
 const $ = s => document.querySelector(s);
 const DEF = {model: '', system: 'You are Batu, a friendly assistant. Be clear and concise.', temp: 0.7};
 const S = {cur: null, busy: false, ctrl: null, user: null, cfg: {...DEF}};
-const DEFAULT_BACKEND_URL = 'https://CHANGE-ME.onrender.com';
+const DEFAULT_BACKEND_URL = 'https://batu-chat.onrender.com';
 const BACKEND_URL_KEY = 'batu:backend-url';
 let BACKEND_URL = localStorage.getItem(BACKEND_URL_KEY) || DEFAULT_BACKEND_URL;
 const apiUrl = path => `${BACKEND_URL.replace(/\/+$/, '')}/api${path}`;
