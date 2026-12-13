@@ -230,7 +230,15 @@ async function openChat(id, title) {
   loadChats();
   if (innerWidth < 720) $('#side').classList.add('hide');
 }
-function newChat() { if (S.busy) return; S.cur = null; $('#title').textContent = 'Batu Chat'; hideErr(); showEmpty(); loadChats(); }
+function newChat() {
+  if (S.busy) return;
+  S.cur = null;
+  $('#title').textContent = 'Batu Chat';
+  hideErr();
+  showEmpty();
+  loadChats();
+  if (innerWidth < 720) $('#side').classList.add('hide');
+}
 
 // ---------- sending ----------
 async function send(text, retry = false) {
