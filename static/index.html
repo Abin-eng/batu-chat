@@ -16,7 +16,7 @@
 <body>
 <div id="auth" class="auth-shell" hidden>
   <section class="auth-card">
-    <div class="brand-mark" aria-hidden="true"><img src="/static/bat-icon.png" alt=""></div>
+    <div class="brand-mark" aria-hidden="true"><img class="bat-logo-img" src="/static/bat-icon.png" alt=""></div>
     <p class="eyebrow">YOUR PRIVATE WORKSPACE</p>
     <h1>Batu Chat</h1>
     <p class="auth-copy">Sign in to keep your conversations private to your account.</p>
@@ -34,7 +34,7 @@
 </div>
 <div id="app" hidden>
   <aside id="side">
-    <div class="side-brand"><div class="brand-mark" aria-hidden="true"><img src="/static/bat-icon.png" alt=""></div><span>Batu Chat</span></div>
+    <div class="side-brand"><div class="brand-mark" aria-hidden="true"><img class="bat-logo-img" src="/static/bat-icon.png" alt=""></div><span>Batu Chat</span></div>
     <button id="new" class="primary">＋ <span>New chat</span></button>
     <ul id="chats"></ul>
     <div class="side-note">Your conversations are saved to your account.</div>
@@ -87,7 +87,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script src="/static/app.js"></script>
 <script>
-  const isCapacitorNative = window.Capacitor && window.Capacitor.isNativePlatform();
+  const isCapacitorNative = Boolean(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
   if ('serviceWorker' in navigator && !isCapacitorNative) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('/sw.js').catch(console.error);

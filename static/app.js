@@ -3,14 +3,26 @@ const DEF = {model: '', system: 'You are Batu, a friendly assistant. Be clear an
 const S = {cur: null, busy: false, ctrl: null, user: null, cfg: {...DEF}};
 const DEFAULT_BACKEND_URL = 'https://batu-chat.onrender.com';
 const BACKEND_URL_KEY = 'batu:backend-url';
-let BACKEND_URL = localStorage.getItem(BACKEND_URL_KEY) || DEFAULT_BACKEND_URL;
-const apiUrl = path => `${BACKEND_URL.replace(/\/+$/, '')}/api${path}`;
+let BACKEND_URL = (localStorage.getItem(BACKEND_URL_KEY) || DEFAULT_BACKEND_URL).trim().replace(/\/+$/, '') || DEFAULT_BACKEND_URL;
+const baseUrl = () => BACKEND_URL.replace(/\/+$/, '');
+const apiUrl = path => `${baseUrl()}/api${path}`;
+const assetUrl = path => {
+  if (!path.startsWith('/')) return path;
+  const isSameOrigin = window.location.origin === baseUrl();
+  return isSameOrigin ? path : `${baseUrl()}${path}`;
+};
 let cfgKey = null;
 let authMode = 'login';
 let authGeneration = 0;
 const saveCfg = () => { if (cfgKey) localStorage.setItem(cfgKey, JSON.stringify(S.cfg)); };
 const STARTERS = ['Explain recursion with a Python example', 'Plan a 3-day study schedule for SQL',
   'Compare REST and GraphQL in a table', 'Help me debug a KeyError in my code'];
+
+function syncStaticLogos() {
+  document.querySelectorAll('.bat-logo-img').forEach(img => {
+    img.src = assetUrl('/static/bat-icon.png');
+  });
+}
 
 async function api(path, opts = {}) {
   const generation = authGeneration;
@@ -34,7 +46,9 @@ async function api(path, opts = {}) {
   }
   if (!r.ok) {
     const d = data.detail || data;
-    if (r.status === 401 && S.user && generation === authGeneration && !path.startsWith('/auth/')) showAuth('Your session expired. Please sign in again.');
+    if (r.status === 401 && S.user && generation === authGeneration && !path.startsWith('/auth/')) {
+      showAuth('Your session expired. Please sign in again.');
+    }
     const error = new Error(
       (typeof d === 'object' && d.message) || (typeof d === 'string' ? d : data.message) ||
       `Request failed (${r.status})`
@@ -132,7 +146,7 @@ function addMsg(role, text = '') {
   } else {
     const avatar = document.createElement('img');
     avatar.className = 'assistant-avatar';
-    avatar.src = '/static/bat-icon.png';
+    avatar.src = assetUrl('/static/bat-icon.png');
     avatar.alt = 'Batu';
     avatar.width = 34;
     avatar.height = 34;
@@ -309,12 +323,13 @@ $('#clear').onclick = async () => {
   await api(`/chats/${S.cur}/messages`, {method: 'DELETE'});
   $('#title').textContent = 'New chat'; showEmpty(); loadChats();
 };
-$('#gear').onclick = () => { $('#sys').value = S.cfg.system; $('#temp').value = S.cfg.temp; $('#tval').textContent = S.cfg.temp; $('#dlg').showModal(); };
+$('#gear').onclick = () => { $('#sys').value = S.cfg.system; $('#temp').value = S.cfg.temp; $('#tval').textContent = S.cfg.temp; $('#backend-url').value = BACKEND_URL; $('#dlg').showModal(); };
 $('#backend-url').value = BACKEND_URL;
 $('#backend-url').onchange = e => {
   BACKEND_URL = e.target.value.trim().replace(/\/+$/, '') || DEFAULT_BACKEND_URL;
   e.target.value = BACKEND_URL;
   localStorage.setItem(BACKEND_URL_KEY, BACKEND_URL);
+  syncStaticLogos();
 };
 $('#sys').oninput = e => { S.cfg.system = e.target.value; saveCfg(); };
 $('#temp').oninput = e => { S.cfg.temp = +e.target.value; $('#tval').textContent = e.target.value; saveCfg(); };
@@ -354,4 +369,5 @@ $('#switch-user').onclick = async () => {
   }
 };
 if (innerWidth < 720) $('#side').classList.add('hide');
+syncStaticLogos();
 bootAuth();
