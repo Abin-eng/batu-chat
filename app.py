@@ -1,7 +1,7 @@
 """Batu Chat backend: FastAPI + Postgres/SQLite + streaming proxy to Groq or any OpenAI-compatible server."""
 import asyncio, hashlib, hmac, json, os, re, secrets, sqlite3, time
 from collections import defaultdict, deque
-from contextlib import closing
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -67,31 +67,6 @@ _TABLES_WITH_ID = ("chats", "messages", "users")
 if DATABASE_URL:
     import psycopg
     from psycopg.rows import dict_row
-
-app = FastAPI(title="Batu Chat")
-
-cors_origins = [
-    o.strip()
-    for o in os.getenv(
-        "CORS_ORIGINS",
-        "capacitor://localhost,http://localhost,http://127.0.0.1",
-    ).split(",")
-    if o.strip()
-]
-render_external_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
-if render_external_url and render_external_url not in cors_origins:
-    cors_origins.append(render_external_url)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=cors_origins,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-_hits: dict[str, deque[float]] = defaultdict(deque)
-_VID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
 class UserOut(BaseModel):
@@ -225,7 +200,44 @@ def init_db():
     db("CREATE INDEX IF NOT EXISTS idx_messages_user_chat ON messages(user_id,chat_id,id)")
 
 
-init_db()
+def warmup_db():
+    db("SELECT 1")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await asyncio.to_thread(init_db)
+    try:
+        await asyncio.to_thread(warmup_db)
+    except Exception as exc:
+        print(f"[warmup] db warmup warning: {exc}")
+    yield
+
+
+app = FastAPI(title="Batu Chat", lifespan=lifespan)
+
+cors_origins = [
+    o.strip()
+    for o in os.getenv(
+        "CORS_ORIGINS",
+        "capacitor://localhost,http://localhost,http://127.0.0.1",
+    ).split(",")
+    if o.strip()
+]
+render_external_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+if render_external_url and render_external_url not in cors_origins:
+    cors_origins.append(render_external_url)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+_hits: dict[str, deque[float]] = defaultdict(deque)
+_VID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
 def fail(code, message, status=400):
@@ -353,8 +365,13 @@ def require_chat(cid: int, user_id: int):
 
 
 # ---------- health check ----------
+@app.get("/health", response_model=OkOut)
 @app.get("/api/health", response_model=OkOut)
-def health():
+async def health():
+    try:
+        await asyncio.to_thread(warmup_db)
+    except Exception as exc:
+        fail("db_unavailable", f"Database warm-up failed: {exc}", 503)
     return {"ok": True}
 
 
