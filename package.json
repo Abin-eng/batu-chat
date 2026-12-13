@@ -1,7 +1,7 @@
 {
   "name": "batu-chat",
   "version": "1.0.0",
-  "description": "Free, private chatbot: FastAPI + SQLite + vanilla JS. Runs on local Ollama models; any free OpenAI-compatible API works via `.env`.",
+  "description": "Private chatbot: FastAPI + SQLite + vanilla JS with Groq and OpenAI-compatible API support (plus optional local models).",
   "main": "sw.js",
   "directories": {
     "test": "tests"

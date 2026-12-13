@@ -222,7 +222,7 @@ function newChat() { if (S.busy) return; S.cur = null; $('#title').textContent =
 async function send(text, retry = false) {
   if (S.busy) return;
   const generation = authGeneration;
-  if (!S.cfg.model) return showErr('No model available. Check GROQ_API_KEY in Render Environment and reload.');
+  if (!S.cfg.model) return showErr('No model selected. Start Ollama and pull a model, then reload.');
   if (!retry && !text.trim()) return;
   const webSearch = $('#web-search').checked;
   $('#web-search').checked = false;
@@ -290,7 +290,7 @@ async function loadModels() {
     sel.innerHTML = '';
     d.models.forEach(m => sel.add(new Option(m, m)));
     if (d.error) showErr(d.error);
-    if (!d.models.includes(S.cfg.model)) S.cfg.model = d.default || (d.models.length ? '' : 'openai/gpt-oss-120b');
+    if (!d.models.includes(S.cfg.model)) S.cfg.model = d.default || '';
     sel.value = S.cfg.model; saveCfg();
   } catch (e) { showErr(e.message); }
 }
