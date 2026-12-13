@@ -9,8 +9,12 @@ let cfgKey = null;
 let authMode = 'login';
 let authGeneration = 0;
 const saveCfg = () => { if (cfgKey) localStorage.setItem(cfgKey, JSON.stringify(S.cfg)); };
-const STARTERS = ['Explain recursion with a Python example', 'Plan a 3-day study schedule for SQL',
-  'Compare REST and GraphQL in a table', 'Help me debug a KeyError in my code'];
+const STARTERS = [
+  'Explain recursion with a Python example',
+  'Solve a quadratic equation step by step',
+  'Write a short mystery story set at midnight',
+  'Write a short poem about rain and quiet nights'
+];
 
 async function api(path, opts = {}) {
   const generation = authGeneration;
@@ -222,7 +226,7 @@ function newChat() { if (S.busy) return; S.cur = null; $('#title').textContent =
 async function send(text, retry = false) {
   if (S.busy) return;
   const generation = authGeneration;
-  if (!S.cfg.model) return showErr('No model selected. Start Ollama and pull a model, then reload.');
+  if (!S.cfg.model) return showErr('No model available. Check GROQ_API_KEY in Render Environment and reload.');
   if (!retry && !text.trim()) return;
   const webSearch = $('#web-search').checked;
   $('#web-search').checked = false;
@@ -290,7 +294,7 @@ async function loadModels() {
     sel.innerHTML = '';
     d.models.forEach(m => sel.add(new Option(m, m)));
     if (d.error) showErr(d.error);
-    if (!d.models.includes(S.cfg.model)) S.cfg.model = d.default || '';
+    if (!d.models.includes(S.cfg.model)) S.cfg.model = d.default || (d.models.length ? '' : 'openai/gpt-oss-120b');
     sel.value = S.cfg.model; saveCfg();
   } catch (e) { showErr(e.message); }
 }
