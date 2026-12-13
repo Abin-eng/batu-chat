@@ -4,6 +4,13 @@ A full-stack AI chatbot web application, Progressive Web App (PWA), and Android 
 
 Batu Chat supports real-time Server-Sent Events (SSE) streaming, dual LLM inference (**Groq** cloud models with automatic **Ollama** local fallback), optional keyless web search, per-user authentication, and streamlined content safety guardrails.
 
+
+## 🌐 Live Demo
+- **Web App / PWA:** [https://batu-chat.onrender.com/](https://batu-chat.onrender.com/)
+
+> **Note for Reviewers:** Batu Chat is hosted on Render's free tier, which spins down after 15 minutes of inactivity. When opening after inactivity, the app displays a **"Warming up"** splash screen and pings `/health` with backoff while waking the server and database (~15 seconds on first load) before transitioning into the workspace.
+
+
 ---
 
 ## ✨ Key Features
