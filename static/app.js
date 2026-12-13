@@ -9,12 +9,8 @@ let cfgKey = null;
 let authMode = 'login';
 let authGeneration = 0;
 const saveCfg = () => { if (cfgKey) localStorage.setItem(cfgKey, JSON.stringify(S.cfg)); };
-const STARTERS = [
-  'Explain recursion with a Python example',
-  'Solve a quadratic equation step by step',
-  'Write a short mystery story set at midnight',
-  'Write a short poem about rain and quiet nights'
-];
+const STARTERS = ['Explain recursion with a Python example', 'Plan a 3-day study schedule for SQL',
+  'Compare REST and GraphQL in a table', 'Help me debug a KeyError in my code'];
 
 async function api(path, opts = {}) {
   const generation = authGeneration;
