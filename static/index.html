@@ -14,6 +14,89 @@
 <meta name="theme-color" content="#287452">
 </head>
 <body>
+<div id="warmup-splash" style="
+  position: fixed; inset: 0; z-index: 99999;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: #0f172a; color: #f8fafc; font-family: 'DM Sans', system-ui, -apple-system, sans-serif;
+  transition: opacity 0.4s ease, visibility 0.4s ease;
+">
+  <img src="/static/bat-icon.png" alt="" style="width: 48px; height: 48px; border-radius: 12px; margin-bottom: 14px;">
+  <div class="batu-spinner"></div>
+  <h2 style="margin: 16px 0 6px; font-size: 1.25rem; font-weight: 600;">Batu Chat</h2>
+  <p id="warmup-status" style="margin: 0; font-size: 0.95rem; color: #e2e8f0; text-align: center; max-width: 300px; line-height: 1.4;">
+    Starting Batu Chat...
+  </p>
+  <p style="margin: 8px 0 0; font-size: 0.8rem; color: #94a3b8; text-align: center; max-width: 300px; line-height: 1.4;">
+    Hosted on a free-tier cloud instance — first load takes ~15 seconds after inactivity.
+  </p>
+</div>
+
+<style>
+  .batu-spinner {
+    width: 36px; height: 36px;
+    border: 3px solid rgba(148, 163, 184, 0.25);
+    border-top-color: #287452;
+    border-radius: 50%;
+    animation: batu-spin 0.85s linear infinite;
+  }
+  @keyframes batu-spin {
+    to { transform: rotate(360deg); }
+  }
+  #warmup-splash.hidden {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+  }
+</style>
+
+<script>
+  (async function wakeServerOnLaunch() {
+    const splash = document.getElementById("warmup-splash");
+    const statusText = document.getElementById("warmup-status");
+
+    const isHttpOrigin = window.location.protocol === "http:" || window.location.protocol === "https:";
+    const isLocalStatic = window.location.hostname === "localhost" && window.location.port !== "8000";
+    const API_BASE = (!isHttpOrigin || isLocalStatic)
+      ? "https://batu-chat.onrender.com"
+      : window.location.origin;
+
+    const maxAttempts = 8;
+    let delay = 1000;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      if (attempt === 1) statusText.textContent = "Starting Batu Chat...";
+      if (attempt === 2) statusText.textContent = "Waking up cloud server...";
+      if (attempt >= 4) statusText.textContent = "Connecting to workspace, almost ready...";
+
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 4000);
+
+        const res = await fetch(`${API_BASE}/health`, {
+          cache: "no-store",
+          signal: controller.signal
+        });
+        clearTimeout(timeout);
+
+        if (res.ok) {
+          statusText.textContent = "Ready!";
+          splash.classList.add("hidden");
+          setTimeout(() => splash.remove(), 450);
+          return;
+        }
+      } catch (_) {
+        // Server still waking up—wait with exponential backoff
+      }
+
+      await new Promise((r) => setTimeout(r, delay));
+      delay = Math.min(4000, delay * 1.5);
+    }
+
+    statusText.textContent = "Server took too long. Tap to retry.";
+    splash.style.cursor = "pointer";
+    splash.onclick = () => window.location.reload();
+  })();
+</script>
 <div id="auth" class="auth-shell" hidden>
   <section class="auth-card">
     <div class="brand-mark" aria-hidden="true"><img class="bat-logo-img" src="/static/bat-icon.png" alt=""></div>
@@ -96,3 +179,6 @@
 </script>
 </body>
 </html>
+```[cite: 3]
+
+Save this as `static/index.html` (replacing your existing `index.html`), then push your changes to GitHub so Render deploys both `/health` and the updated splash screen.
