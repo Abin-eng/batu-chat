@@ -51,6 +51,8 @@ DEFAULT_TEMPERATURE = float(os.getenv("DEFAULT_TEMPERATURE", "0.7"))
 MAX_MESSAGE_CHARS = int(os.getenv("MAX_MESSAGE_CHARS", "4000"))
 MAX_HISTORY_MESSAGES = int(os.getenv("MAX_HISTORY_MESSAGES", "20"))
 RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "15"))
+AUTH_RATE_LIMIT_PER_MIN = int(os.getenv("AUTH_RATE_LIMIT_PER_MIN", "8"))
+DISABLE_DOCS = os.getenv("DISABLE_DOCS", "true").strip().lower() in ("1", "true", "yes", "on")
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 DB_PATH = os.getenv("DB_PATH", "batu_chat.db")
 LOG_BLOCKED_OUTPUT = os.getenv("LOG_BLOCKED_OUTPUT", "true").strip().lower() in ("1", "true", "yes", "on")
@@ -214,7 +216,13 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="Batu Chat", lifespan=lifespan)
+app = FastAPI(
+    title="Batu Chat",
+    lifespan=lifespan,
+    docs_url=None if DISABLE_DOCS else "/docs",
+    redoc_url=None if DISABLE_DOCS else "/redoc",
+    openapi_url=None if DISABLE_DOCS else "/openapi.json",
+)
 
 cors_origins = [
     o.strip()
@@ -253,14 +261,14 @@ def get_vid(req: Request, res: Response | None = None) -> str:
 
 
 def check_auth_rate(req: Request):
-    if RATE_LIMIT_PER_MIN <= 0:
+    if AUTH_RATE_LIMIT_PER_MIN <= 0:
         return
     ip = req.client.host if req.client else "unknown"
     now = time.monotonic()
     q = _hits[f"auth:{ip}"]
     while q and now - q[0] >= 60:
         q.popleft()
-    if len(q) >= RATE_LIMIT_PER_MIN:
+    if len(q) >= AUTH_RATE_LIMIT_PER_MIN:
         fail("rate_limit", "Too many sign-in attempts. Please wait a moment.", 429)
     q.append(now)
 
@@ -662,6 +670,8 @@ async def stream(cid: int, b: StreamIn, req: Request, res: Response):
         fail("too_long", f"Message exceeds {MAX_MESSAGE_CHARS} characters.")
     if len(b.system) > MAX_MESSAGE_CHARS:
         fail("too_long", f"System prompt exceeds {MAX_MESSAGE_CHARS} characters.")
+    if not (0.0 <= b.temperature <= 2.0):
+        fail("invalid_temperature", "Temperature must be between 0.0 and 2.0.")
 
     blocked_reason = moderation_reason(b.content) if b.content else None
     if not blocked_reason and b.system:
